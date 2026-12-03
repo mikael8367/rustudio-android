@@ -46,6 +46,7 @@ struct Globals {
     perf: vec4<f32>,         // x shading detail, y 1 = flat probe (see render.rs), z/w spare
     low_ambient: vec4<f32>,
     low_outdoor: vec4<f32>,
+    texture_lods: vec4<f32>, // x sky cube mip count, y fixed 128px environment probe mip count
 };
 
 struct Light {
