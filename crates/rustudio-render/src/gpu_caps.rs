@@ -480,7 +480,66 @@ pub fn depth_sample_type(device: &wgpu::Device) -> wgpu::TextureSampleType {
 /// in one entry point): the materials' low-quality sampler (anisotropy 2)
 /// becomes the studs sampler.
 pub fn shader_for(device: &wgpu::Device, src: &str) -> String {
-    if depth_loads_as_float(device) { gl_shader(src) } else { src.to_owned() }
+    let mut shader = if depth_loads_as_float(device) { gl_shader(src) } else { src.to_owned() };
+    if sm_a125m_gles(device) {
+        shader = sm_a125m_gles_shader(&shader);
+    }
+    shader
+}
+
+/// The two GLES shader workarounds below are deliberately limited to this
+/// exact Android model. The PowerVR GPU alone is not a safe discriminator:
+/// it is shared by other phones and tablets.
+pub fn sm_a125m_gles(device: &wgpu::Device) -> bool {
+    if device.adapter_info().backend != wgpu::Backend::Gl {
+        return false;
+    }
+    #[cfg(target_os = "android")]
+    {
+        return android_model_is_sm_a125m();
+    }
+    #[cfg(not(target_os = "android"))]
+    false
+}
+
+#[cfg(target_os = "android")]
+fn android_model_is_sm_a125m() -> bool {
+    use std::ffi::{c_char, CStr};
+
+    // __system_property_get is part of Android's Bionic libc. Read only
+    // product identity properties; fail closed if they are absent or differ.
+    unsafe extern "C" {
+        fn __system_property_get(name: *const c_char, value: *mut c_char) -> i32;
+    }
+    const PROPERTIES: [&[u8]; 4] = [
+        b"ro.product.model\0",
+        b"ro.product.vendor.model\0",
+        b"ro.product.odm.model\0",
+        b"ro.product.product.model\0",
+    ];
+    for property in PROPERTIES {
+        let mut value = [0 as c_char; 92]; // Android PROP_VALUE_MAX
+        let length = unsafe {
+            __system_property_get(property.as_ptr().cast(), value.as_mut_ptr())
+        };
+        if length > 0 && unsafe { CStr::from_ptr(value.as_ptr()).to_bytes() } == b"SM-A125M" {
+            return true;
+        }
+    }
+    false
+}
+
+/// Compatibility rewrite for the SM-A125M's GLES compiler. Naga 30's GLSL
+/// ES backend cannot emit `textureNumLevels` (TEXTURE_LEVELS), so the shader
+/// reads the exact mip counts of the bound sky/probe cubes from Globals.
+/// For the sky fragment, receive only the NDC varying: the position builtin
+/// is unused there and would make Naga emit invalid invariant gl_FragCoord.
+/// The vertex position remains invariant.
+pub fn sm_a125m_gles_shader(src: &str) -> String {
+    src.replace("textureNumLevels(sky_tex)", "g.texture_lods.x")
+        .replace("textureNumLevels(indoor_tex)", "g.texture_lods.y")
+        .replace("fn fs_sky(in: SkyOut)", "fn fs_sky(@location(0) sky_ndc: vec2<f32>)")
+        .replace("vec4<f32>(in.ndc, 1.0, 1.0)", "vec4<f32>(sky_ndc, 1.0, 1.0)")
 }
 
 /// [`shader_for`]'s OpenGL rewrite.
@@ -578,6 +637,18 @@ mod tests {
             transient_saves_memory: None,
             limit_bucket: None,
         }
+    }
+
+    #[test]
+    fn a125m_shader_rewrite_is_narrow_and_retains_runtime_mip_counts() {
+        let src = "textureNumLevels(sky_tex) textureNumLevels(indoor_tex) textureNumLevels(other_tex) @invariant @builtin(position) pos: fn fs_sky(in: SkyOut) vec4<f32>(in.ndc, 1.0, 1.0)";
+        let out = sm_a125m_gles_shader(src);
+        assert!(out.contains("g.texture_lods.x"));
+        assert!(out.contains("g.texture_lods.y"));
+        assert!(out.contains("textureNumLevels(other_tex)"));
+        assert!(out.contains("@invariant @builtin(position) pos:"));
+        assert!(out.contains("fn fs_sky(@location(0) sky_ndc: vec2<f32>)"));
+        assert!(out.contains("vec4<f32>(sky_ndc, 1.0, 1.0)"));
     }
 
     #[test]
