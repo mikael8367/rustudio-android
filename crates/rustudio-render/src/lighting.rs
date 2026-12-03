@@ -520,6 +520,8 @@ pub fn globals(
         outdoor: outdoor_extra.extend(1.0).to_array(),
         low_ambient: (ambient + indoor_diffuse).extend(low_gloss).to_array(),
         low_outdoor: (outdoor_extra + outdoor_diffuse - indoor_diffuse).extend(0.0).to_array(),
+        // Filled from the bound cube textures by Renderer before uploading.
+        texture_lods: [1.0, 8.0, 0.0, 0.0],
         sky_top: (sq(mech::SKY_GRADIENT_TOP)).extend(1.0).to_array(),
         sky_horizon: (sq(mech::SKY_GRADIENT_HORIZON)).extend(1.0).to_array(),
         params: [
