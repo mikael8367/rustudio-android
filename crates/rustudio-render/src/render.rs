@@ -221,6 +221,9 @@ pub struct Globals {
     /// the low vertex shader's gloss byte, from our flat-material roughness.
     pub low_ambient: [f32; 4],
     pub low_outdoor: [f32; 4],
+    /// Exact bound cube mip counts (skybox, 128px environment probe), for
+    /// GLES compilers that cannot query TEXTURE_LEVELS in a shader.
+    pub texture_lods: [f32; 4],
 }
 
 /// One local light as the shader reads it (see `Light` in shader.wgsl).
@@ -3014,6 +3017,9 @@ pub struct Renderer {
     materials: MaterialArrays,
     /// Size of the loaded skybox faces (0 = none, draw the gradient).
     pub sky_size: u32,
+    /// Actual level count of the currently bound sky cube. Retained when
+    /// `sky_size` is cleared because the old view remains bound for reflection.
+    sky_mip_levels: u32,
     /// 1×1 black: the emissive mask of textures without one.
     black_view: wgpu::TextureView,
     meshes: Vec<Mesh>,
@@ -3866,6 +3872,7 @@ impl Renderer {
             low_material_sampler,
             materials,
             sky_size: 0,
+            sky_mip_levels: 1,
             meshes,
             pool: MeshPool::new(queue),
             cull_alias: HashMap::new(),
@@ -4914,6 +4921,7 @@ impl Renderer {
                 self.sky_tex = tex;
                 self.sky_view = view;
                 self.sky_size = size;
+                self.sky_mip_levels = mip_levels(size, size);
                 let pre = rustudio_core::mech::ENV_PREFILTER_SIZE;
                 if size >= pre * 2 {
                     let levels = mip_levels(size, size) as usize;
@@ -5604,6 +5612,15 @@ impl Renderer {
             writeln!(f,"{}",serde_json::json!({"frame":n,"shader_time":globals.cam_pos[3],"camera":globals.cam_pos,"spheres":globals.sun_sphere,"matrices":globals.sun_casc,"rects":globals.sun_rect,"viewport":size,"wall":self.material_epoch.elapsed().as_secs_f64()})).unwrap();
         }
         self.update_sky_env(queue, &mut globals);
+        // Keep the fallback counts exactly in step with the views actually
+        // bound above: the sky view has the loaded cube's full mip chain (or
+        // its untouched 1x1 default), and env_probe_gpu binds 128px / 8 levels.
+        globals.texture_lods = [
+            self.sky_mip_levels as f32,
+            env_probe_gpu::LEVELS as f32,
+            0.0,
+            0.0,
+        ];
         queue.write_buffer(&self.globals_buf, 0, bytemuck::bytes_of(&globals));
         self.vf.base = Some(globals);
         self.gui_fog = Self::gui_fog(&frame.globals);
