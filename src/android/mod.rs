@@ -154,6 +154,12 @@ pub(crate) fn system_property(name: &str) -> String {
     String::from_utf8_lossy(&buf[..(n as usize).min(buf.len())]).into_owned()
 }
 
+/// Experimental workaround for the reported PowerVR Vulkan crash.
+pub(crate) fn is_samsung_sm_a125m() -> bool {
+    system_property("ro.product.manufacturer").eq_ignore_ascii_case("samsung")
+        && system_property("ro.product.model").eq_ignore_ascii_case("SM-A125M")
+}
+
 /// `android_main`: the editor in this activity, until it is destroyed.
 pub fn run(app: AndroidApp) {
     logcat::install();
@@ -222,7 +228,11 @@ pub fn run(app: AndroidApp) {
     // The Turnip (Mesa) Vulkan driver in place of the Adreno driver on
     // Snapdragon devices (turnip.rs): now, before eframe exists, because
     // wgpu loads libvulkan.so once, at its first instance.
-    turnip::activate();
+    if is_samsung_sm_a125m() {
+        log::info!("Galaxy SM-A125M: skipping Vulkan for GLES test");
+    } else {
+        turnip::activate();
+    }
     if let Err(e) = assets::unpack(&app) {
         log::error!("assets: {e}");
     }

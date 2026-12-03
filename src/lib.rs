@@ -467,6 +467,13 @@ fn window_arg(argv: &[String]) -> Option<(u32, u32)> {
 /// over as they are; everywhere else wgpu makes them.
 pub(crate) fn wgpu_setup(setup: egui_wgpu::WgpuSetupCreateNew) -> egui_wgpu::WgpuSetup {
     #[cfg(target_os = "android")]
+    if crate::android::is_samsung_sm_a125m() {
+        let mut setup = setup;
+        setup.instance_descriptor.backends = egui_wgpu::wgpu::Backends::GL;
+        log::info!("Galaxy SM-A125M: experimental OpenGL ES backend; Vulkan disabled");
+        return egui_wgpu::WgpuSetup::CreateNew(setup);
+    }
+    #[cfg(target_os = "android")]
     if let Some(existing) = crate::android::turnip::wgpu_setup(&setup) {
         return egui_wgpu::WgpuSetup::Existing(existing);
     }
